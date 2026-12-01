@@ -4,9 +4,9 @@
 -- Fluxo:
 --   worker (a cada 20s) ──► bus_positions (cru, 7 dias)
 --   worker (previsões)  ──► predictions   (cru, 7 dias)
---   pg_cron 5/5 min: detect_passages()     ──► stop_passages     (60 dias)
---                    process_predictions() ──► prediction_errors (60 dias)
---                    detect_departures()   ──► terminal_departures (60 dias)
+--   pg_cron 5/5 min: detect_passages()     ──► stop_passages     (21 dias)
+--                    process_predictions() ──► prediction_errors (21 dias)
+--                    detect_departures()   ──► terminal_departures (21 dias)
 --   pg_cron diário:  cleanup_old_data(); refresh_stats(); refresh_departure_stats()
 --                    ──► headway_stats, segment_stats, prediction_error_stats,
 --                        departure_stats (programado GTFS × real) (permanentes)
@@ -54,7 +54,7 @@ create table public.predictions (
 );
 create index predictions_pending_idx on public.predictions (queried_at) where not processed;
 
--- Derivados (60 dias)
+-- Derivados (21 dias)
 create table public.stop_passages (
   prefix text not null,
   stop_id text not null,
@@ -75,7 +75,7 @@ create table public.prediction_errors (
 );
 create index prediction_errors_time_idx on public.prediction_errors (queried_at);
 
--- Resumos (permanentes, recalculados diariamente com os últimos 60 dias)
+-- Resumos (permanentes, recalculados diariamente com os últimos 21 dias)
 create table public.headway_stats (
   stop_id text not null,
   line_code text not null,
@@ -249,7 +249,7 @@ begin
     select stop_id, line_code, passed_at,
            extract(epoch from passed_at - lag(passed_at) over (partition by stop_id, line_code order by passed_at)) / 60 as h
     from public.stop_passages
-    where passed_at > now() - interval '60 days'
+    where passed_at > now() - interval '21 days'
   ) x
   where h > 0 and h <= 120
   group by 1, 2, 3, 4;
@@ -264,7 +264,7 @@ begin
            lag(stop_id) over w as from_stop, lag(passed_at) over w as prev_at, lag(line_code) over w as prev_line,
            extract(epoch from passed_at - lag(passed_at) over w) as sec
     from public.stop_passages
-    where passed_at > now() - interval '60 days'
+    where passed_at > now() - interval '21 days'
     window w as (partition by prefix order by passed_at)
   ) x
   where from_stop is not null and from_stop <> stop_id and prev_line = line_code
@@ -282,7 +282,7 @@ begin
          percentile_cont(0.5) within group (order by abs(error_min)),
          percentile_cont(0.9) within group (order by abs(error_min))
   from public.prediction_errors
-  where queried_at > now() - interval '60 days'
+  where queried_at > now() - interval '21 days'
   group by 1, 2, 3, 4;
 end $$;
 
@@ -291,9 +291,9 @@ language plpgsql security definer set search_path = '' as $$
 begin
   delete from public.bus_positions where ts < now() - interval '7 days';
   delete from public.predictions where queried_at < now() - interval '7 days';
-  delete from public.stop_passages where passed_at < now() - interval '60 days';
-  delete from public.prediction_errors where queried_at < now() - interval '60 days';
-  delete from public.terminal_departures where departed_at < now() - interval '60 days';
+  delete from public.stop_passages where passed_at < now() - interval '21 days';
+  delete from public.prediction_errors where queried_at < now() - interval '21 days';
+  delete from public.terminal_departures where departed_at < now() - interval '21 days';
 end $$;
 
 -- ---------------------------------------------------------------------------
@@ -405,7 +405,7 @@ begin
            extract(hour from departed_at at time zone 'America/Sao_Paulo')::smallint as hour,
            extract(epoch from departed_at - lag(departed_at) over (partition by line_code, direction order by departed_at)) / 60 as h
     from public.terminal_departures
-    where departed_at > now() - interval '60 days'
+    where departed_at > now() - interval '21 days'
   ), days as (
     select line_code, day_type, count(distinct d) as n from dep group by 1, 2
   ), observed as (
