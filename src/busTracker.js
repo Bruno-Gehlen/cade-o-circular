@@ -234,8 +234,17 @@ export default class BusTracker {
       this.showToast('success', 'Centralizado na USP Butantã! <i class="ri-graduation-cap-fill"></i>');
     });
 
-    document.getElementById('sidebar-toggle')?.addEventListener('click', () => {
+    // O botão de recolher a sidebar "lateja" até o usuário usá-lo pela
+    // primeira vez, para mostrar como tirar o menu da frente do mapa.
+    const sidebarToggle = document.getElementById('sidebar-toggle');
+    let toggleUsed = false;
+    try { toggleUsed = localStorage.getItem('sidebarToggleUsed') === '1'; } catch (e) {}
+    if (!toggleUsed) sidebarToggle?.classList.add('hint-pulse');
+
+    sidebarToggle?.addEventListener('click', () => {
         document.getElementById('sidebar')?.classList.toggle('collapsed');
+        sidebarToggle.classList.remove('hint-pulse');
+        try { localStorage.setItem('sidebarToggleUsed', '1'); } catch (e) {}
     });
     
     document.getElementById('panel-toggle')?.addEventListener('click', () => {

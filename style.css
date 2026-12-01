@@ -898,6 +898,28 @@ body {
     transform: rotate(180deg);
 }
 
+/* "Latejo" suave do botão de recolher, até o primeiro uso (classe hint-pulse,
+   removida pelo BusTracker no clique). Anima o ícone, não o botão, para não
+   brigar com o rotate(180deg) do estado recolhido. */
+.sidebar-toggle i {
+    display: inline-block;
+}
+
+.sidebar:not(.collapsed) .sidebar-toggle.hint-pulse i {
+    animation: toggle-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes toggle-pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.25); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sidebar:not(.collapsed) .sidebar-toggle.hint-pulse i {
+        animation: none;
+    }
+}
+
 .sidebar.collapsed .sidebar-header {
     padding-right: 5px;
 }
