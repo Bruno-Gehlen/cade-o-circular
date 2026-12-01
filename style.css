@@ -1929,3 +1929,28 @@ button:focus-visible {
 .arrival-alert.arriving .stat-value { color: #f59e0b; }
 @keyframes alert-blink { 50% { background: rgba(245, 158, 11, 0.15); } }
 @media (prefers-reduced-motion: reduce) { .arrival-alert.arriving { animation: none; } }
+
+/* Ações do popup da parada: fixar + mostrar só as linhas daqui + compartilhar */
+.stop-popup-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+}
+.stop-popup-actions .stop-pin-btn { margin-top: 0; }
+.stop-icon-btn {
+  padding: 4px 8px;
+  font-size: 14px;
+  line-height: 1;
+  border: 1px solid var(--color-primary);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-primary);
+  cursor: pointer;
+}
+.stop-icon-btn:hover { background: rgba(33, 128, 141, 0.12); }
+
+/* Ônibus acessível (cadeirante) */
+.acc-icon { color: #1d6fd8; }
+[data-color-scheme="dark"] .acc-icon { color: #5aa2ff; }
+.bus-acc { margin: 4px 0 0; }

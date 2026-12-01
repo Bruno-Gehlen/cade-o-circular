@@ -24,6 +24,7 @@ const STOPS_LAYER = 'stops-circle';
 const BUSES_SOURCE = 'buses-src';
 const BUS_DROP_LAYER = 'buses-drop';
 const BUS_LABEL_LAYER = 'buses-label';
+const BUS_ACC_LAYER = 'buses-acc';
 
 // Converte o dashArray do Leaflet ("6 8", em px) para o formato do MapLibre
 // (múltiplos da largura da linha). Ex.: "6 8" com weight 3 → [2, 2.67].
@@ -260,6 +261,14 @@ export default class MapManager {
     // quando uma camada pede uma imagem que o estilo não tem — inclusive após
     // cada troca de estilo, que apaga as imagens adicionadas.
     this.map.on('styleimagemissing', (e) => this._generateImage(e.id));
+    // O selo de cadeirante usa a fonte de ícones; se foi desenhado antes de ela
+    // carregar (com o ♿ de reserva), redesenha quando ela estiver pronta.
+    document.fonts?.load('9px remixicon').then(() => {
+      if (this.map?.hasImage('wheel')) {
+        this.map.removeImage('wheel');
+        this._generateImage('wheel');
+      }
+    }).catch(() => {});
 
     // Cliques nas camadas da GPU viram eventos para o BusTracker. Ônibus têm
     // prioridade sobre paradas quando os dois estão sob o dedo.
@@ -321,6 +330,7 @@ export default class MapManager {
             id: b.id,
             drop: `drop|${b.color}|${this._themeFromDom()}`,
             lbl: `lbl|${b.label}|${b.labelColor}`,
+            acc: !!b.accessible,
           },
         };
       }),
@@ -419,6 +429,16 @@ export default class MapManager {
         },
       });
     }
+    if (!map.getLayer(BUS_ACC_LAYER)) {
+      // Selo de acessibilidade (cadeirante) no canto da gota
+      map.addLayer({
+        id: BUS_ACC_LAYER,
+        type: 'symbol',
+        source: BUSES_SOURCE,
+        filter: ['==', ['get', 'acc'], true],
+        layout: { ...symbolBase, 'icon-image': 'wheel', 'icon-offset': [11, -11], 'icon-rotation-alignment': 'viewport' },
+      });
+    }
     if (!map.getLayer(BUS_LABEL_LAYER)) {
       map.addLayer({
         id: BUS_LABEL_LAYER,
@@ -455,6 +475,20 @@ export default class MapManager {
         ctx.lineWidth = 2;
         ctx.strokeStyle = '#ffffff';
         ctx.stroke(path);
+      };
+    } else if (kind === 'wheel') {
+      // Selo azul com o ícone de cadeirante (fonte Remix Icon; ♿ se não carregou)
+      w = 14; h = 14;
+      draw = (ctx) => {
+        ctx.fillStyle = '#1d6fd8';
+        ctx.beginPath(); ctx.arc(7, 7, 6.5, 0, Math.PI * 2); ctx.fill();
+        ctx.lineWidth = 1.2; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const hasFont = document.fonts && document.fonts.check('9px remixicon');
+        ctx.font = hasFont ? '9px remixicon' : '8px sans-serif';
+        ctx.fillText(hasFont ? '\uf2bd' : '♿', 7, 7.5);
       };
     } else if (kind === 'arrow') {
       // Chevron apontando para +x (sentido da linha com symbol-placement line)

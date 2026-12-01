@@ -57,6 +57,7 @@ export function busPopupHtml(lineConfig, lineCode, bus, sentidoInfo = '') {
       </p>
       ${timeHtml}
       ${sentidoHtml}
+      ${bus.a ? '<p class="bus-acc"><i class="ri-wheelchair-fill acc-icon" title="Ônibus acessível" aria-label="acessível"></i> Acessível</p>' : ''}
     </div>
   `;
 }
@@ -91,9 +92,17 @@ export function stopPopupHtml(stop, stopId, pinned = false, lineCode = '', arriv
     <strong>${name}</strong><br>
     <small>ID: ${stopId}</small>
     <div class="stop-arrivals" data-stop-id="${stopId}">${arrivalsHtml}</div>
-    <button class="stop-pin-btn" data-stop-id="${stopId}" data-line-code="${lineCode}">
-      <i class="${pinned ? 'ri-pushpin-fill' : 'ri-pushpin-line'}"></i> ${pinned ? 'Desafixar parada' : 'Fixar parada'}
-    </button>
+    <div class="stop-popup-actions">
+      <button class="stop-pin-btn" data-stop-id="${stopId}" data-line-code="${lineCode}">
+        <i class="${pinned ? 'ri-pushpin-fill' : 'ri-pushpin-line'}"></i> ${pinned ? 'Desafixar parada' : 'Fixar parada'}
+      </button>
+      <button class="stop-icon-btn stop-lines-btn" data-stop-id="${stopId}" title="Mostrar só as linhas que passam aqui" aria-label="Mostrar só as linhas que passam aqui">
+        <i class="ri-map-2-line"></i>
+      </button>
+      <button class="stop-icon-btn stop-share-btn" data-stop-id="${stopId}" title="Compartilhar link desta parada" aria-label="Compartilhar link desta parada">
+        <i class="ri-share-line"></i>
+      </button>
+    </div>
   </div>`;
 }
 
@@ -125,15 +134,15 @@ export function stopArrivalsHtml(payload, servingCodes, busLines = []) {
       for (const v of (e.veiculos || [])) {
         const m = minutesBetweenTimes(hr, v.t);
         if (m === null) continue;
-        mins.push(m);
+        mins.push({ m, a: !!v.a });
       }
     }
-    mins.sort((a, b) => a - b);
+    mins.sort((x, y) => x.m - y.m);
     const next = mins.slice(0, 3);
 
     const timesText = next.length === 0
       ? '<span class="stop-arrival-none">sem previsão</span>'
-      : next.map((m) => (m <= 0 ? 'chegando' : `${m} min`)).join(' · ');
+      : next.map(({ m, a }) => `${m <= 0 ? 'chegando' : `${m} min`}${a ? ' <i class="ri-wheelchair-fill acc-icon" title="Ônibus acessível" aria-label="acessível"></i>' : ''}`).join(' · ');
 
     const destHtml = destino ? `<span class="stop-arrival-dest"></span>` : '';
     const titleAttr = cfg && cfg.name ? ` title="${cfg.name}"` : '';

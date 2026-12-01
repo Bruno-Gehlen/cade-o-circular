@@ -65,6 +65,7 @@ export default class BusTracker {
     this.setupStopSearch();
     this.setupArrivalAlert();
     this.restoreActiveLines();
+    this.handleDeepLink();
     this.checkStatus();
     await this.preloadBusPositions();
     this.hideLoadingOverlay();
@@ -302,6 +303,10 @@ export default class BusTracker {
       if (btn) {
         this.togglePinnedStop(btn.dataset.stopId, btn.dataset.lineCode);
       }
+      const linesBtn = e.target.closest && e.target.closest('.stop-lines-btn');
+      if (linesBtn) this.showOnlyStopLines(linesBtn.dataset.stopId);
+      const shareBtn = e.target.closest && e.target.closest('.stop-share-btn');
+      if (shareBtn) this.shareStop(shareBtn.dataset.stopId);
     });
 
     document.getElementById('close-error')?.addEventListener('click', () => {
@@ -911,6 +916,7 @@ export default class BusTracker {
         color: getThemeAwareColor(lineConfig.color),
         label: e.lineCode.split('-')[0].slice(-2),
         labelColor: isDark ? '#000' : '#fff',
+        accessible: !!e.bus.a,
       });
     }
     this.mapManager.setBuses(features);
@@ -964,6 +970,68 @@ export default class BusTracker {
     const popup = this.mapManager.openPopup(e.lat, e.lng, busPopupHtml(lineConfig, e.lineCode, e.bus, sentidoInfo));
     this._openBusPopup = popup;
     this._openBusId = busId;
+  }
+
+  linesServingStop(stopId) {
+    return this.busLines.map((l) => l.code).filter((c) => (lineStops[c] || []).includes(stopId));
+  }
+
+  // Botão de mapa no popup: deixa ativas só as linhas que passam na parada
+  showOnlyStopLines(stopId) {
+    const codes = this.linesServingStop(stopId);
+    if (codes.length === 0) return;
+    this.applyLineGroup(codes);
+    if (this._openStopId === stopId) this._populateStopArrivals(stopId);
+    this.showToast('success', `Mostrando só ${codes.join(', ')} <i class="ri-map-2-fill"></i>`);
+  }
+
+  // Botão de compartilhar: link que abre o site já nesta parada
+  async shareStop(stopId) {
+    const stop = stopCoords[stopId];
+    const url = `${window.location.origin}/?parada=${encodeURIComponent(stopId)}`;
+    const title = stop?.name ? `Parada ${stop.name} · Cadê o Circular` : 'Cadê o Circular';
+    try {
+      if (navigator.share) {
+        await navigator.share({ title, url });
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      this.showToast('success', 'Link da parada copiado! <i class="ri-links-line"></i>');
+    } catch (e) {
+      if (e && e.name === 'AbortError') return; // usuário cancelou o compartilhamento
+      this.showToast('error', 'Não foi possível compartilhar o link');
+    }
+  }
+
+  // Links diretos: ?parada=ID abre a parada (ativando as linhas que passam
+  // nela, se nenhuma ativa passar); ?linha=8082,8083 mostra só essas linhas.
+  handleDeepLink() {
+    const params = new URLSearchParams(window.location.search);
+    const linhas = (params.get('linha') || '').split(',').map((c) => c.trim().toUpperCase()).filter(Boolean);
+    const parada = (params.get('parada') || '').trim();
+    if (!linhas.length && !parada) return;
+
+    const known = new Set(this.busLines.map((l) => l.code));
+    const validLines = linhas.filter((c) => known.has(c));
+    if (validLines.length) this.applyLineGroup(validLines);
+
+    const stop = parada && stopCoords[parada];
+    if (stop) {
+      const serving = this.linesServingStop(parada);
+      if (!serving.some((c) => this.activeBusLines.has(c))) {
+        for (const code of serving) {
+          const cb = document.querySelector(`input[data-line="${code}"]`);
+          if (cb) cb.checked = true;
+          this.toggleBusLine(code, true);
+        }
+      }
+      const lineCode = serving.find((c) => this.activeBusLines.has(c)) || serving[0] || '';
+      this.mapManager.setView([stop.lat, stop.lon], 17);
+      this.openStopPopup(parada, lineCode);
+    }
+
+    // Limpa a URL para um recarregamento não reabrir o link
+    try { history.replaceState(null, '', window.location.pathname); } catch (e) {}
   }
 
   // Linhas escolhidas ficam salvas no navegador e voltam ao reabrir o site
