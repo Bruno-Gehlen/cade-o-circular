@@ -730,7 +730,8 @@ export default class BusTracker {
     // retas), a ~80 m/min. Compara com a previsão do ônibus mais próximo.
     let walkHtml = '';
     const stop = this._nearestStop;
-    if (stop && isFinite(stop.distance)) {
+    // Acima de 2 km a pé a estimativa deixa de fazer sentido: não mostra
+    if (stop && isFinite(stop.distance) && stop.distance * 1.3 <= 2000) {
       const meters = Math.round(stop.distance * 1.3 / 10) * 10;
       const walkMin = Math.max(1, Math.ceil(meters / 80));
       const distText = meters >= 1000 ? `${(meters / 1000).toFixed(1).replace('.', ',')} km` : `${meters} m`;

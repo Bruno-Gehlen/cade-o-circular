@@ -1390,20 +1390,21 @@ body {
         transform: translateX(0);
     }
     
+    /* Botões à esquerda e status à direita, numa única linha (barra mais baixa) */
     .top-controls {
-        flex-direction: column;
+        flex-direction: row;
         gap: var(--space-8);
-        align-items: stretch;
+        align-items: center;
     }
     
     .control-group {
-        justify-content: center;
-        flex-wrap: wrap;
+        justify-content: flex-start;
+        flex-wrap: nowrap;
     }
     
     .api-status {
-        align-items: center;
-        text-align: center;
+        align-items: flex-end;
+        text-align: right;
     }
     
     .bottom-panel {
@@ -1431,8 +1432,8 @@ body {
     }
     
     .sidebar {
-        top: 120px;
-        height: calc(100vh - 200px);
+        top: 82px;
+        height: calc(100vh - 162px);
     }
     
     .stats-grid {
