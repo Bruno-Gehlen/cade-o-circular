@@ -40,6 +40,11 @@ services:
         value: production
       - key: SPTRANS_API_KEY
         sync: false
+      # Coleta de dados para análise (opcional; ver supabase/README.md)
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
       - key: WORKER_API_KEY
         fromService:
           type: web

@@ -8,6 +8,7 @@ import {
   SPTRANS_COMMON_HEADERS,
   REAUTH_INTERVAL_MS
 } from './sharedConfig.js';
+import { syncReferenceData, recordPositions, recordPredictions } from './analytics.js';
 
 dotenv.config();
 
@@ -185,6 +186,7 @@ async function getPositions() {
         );
 
         positionsCache = { at: Date.now(), hr: data.hr || null, lines };
+        recordPositions(lines); // coleta p/ análise (não bloqueia)
         console.log(`✅ [worker] Cache atualizado: ${lines.length} linhas (hr: ${positionsCache.hr})`);
       } catch (error) {
         if (positionsCache.lines) {
@@ -358,6 +360,7 @@ app.get('/stops/:stopId/arrivals', async (req, res) => {
     }
 
     arrivalsCache.set(cacheKey, { at: Date.now(), payload });
+    recordPredictions(stopId, payload); // coleta p/ análise (não bloqueia)
     if (arrivalsCache.size > 100) {
       arrivalsCache.delete(arrivalsCache.keys().next().value);
     }
@@ -391,6 +394,7 @@ app.get('/lines/search', async (req, res) => {
 // ---------------------------------------------------------------------------
 
 async function startWorker() {
+  syncReferenceData();
   await authenticate();
 
   // Loop de atualização de posições a cada POSITIONS_TTL_MS
