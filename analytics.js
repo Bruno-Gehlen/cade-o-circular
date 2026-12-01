@@ -14,7 +14,11 @@
  * Falhas são só registradas: nunca afetam o atendimento do site.
  */
 import fetch from 'node-fetch';
+import { readFileSync } from 'fs';
 import { stopCoords, lineStops } from './src/stopsData.js';
+
+// Programação oficial (GTFS frequencies.txt das linhas monitoradas)
+const schedule = JSON.parse(readFileSync(new URL('./supabase/schedule.json', import.meta.url), 'utf8'));
 
 const SUPABASE_URL = process.env.SUPABASE_URL?.replace(/\/$/, '');
 const SUPABASE_KEY = process.env.SUPABASE_SECRET_KEY;
@@ -63,7 +67,18 @@ export async function syncReferenceData() {
   }
   await post('stops', stops, { onConflict: 'stop_id', prefer: 'resolution=merge-duplicates,return=minimal' });
   await post('line_stops', links, { onConflict: 'line_code,stop_id', prefer: 'resolution=ignore-duplicates,return=minimal' });
-  console.log(`📊 [analytics] Coleta ligada (${stops.length} paradas, ${links.length} vínculos linha-parada)`);
+  // Programação: substitui tudo (o GTFS pode ter mudado entre versões)
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/scheduled_frequencies?trip_id=not.is.null`, {
+      method: 'DELETE',
+      headers: headers('return=minimal')
+    });
+    if (!res.ok) console.warn(`⚠️ [analytics] scheduled_frequencies (delete): HTTP ${res.status}`);
+  } catch (error) {
+    console.warn(`⚠️ [analytics] scheduled_frequencies (delete): ${error.message}`);
+  }
+  await post('scheduled_frequencies', schedule);
+  console.log(`📊 [analytics] Coleta ligada (${stops.length} paradas, ${links.length} vínculos linha-parada, ${schedule.length} faixas de programação)`);
 }
 
 // lines: resposta filtrada do /Posicao ({ c, sl, vs: [{ p, py, px, ta }] })
