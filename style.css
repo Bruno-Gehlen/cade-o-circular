@@ -1896,3 +1896,35 @@ button:focus-visible {
 .stop-search-empty {
   padding: 6px 8px;
 }
+
+/* Caminhada até a parada (stat "Parada mais próxima") */
+.walk-info {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+.walk-ok { color: #22c55e; }
+.walk-run { color: #f59e0b; }
+.walk-late { color: #ef4444; }
+
+/* Aviso de chegada (substitui "Ônibus no Mapa") */
+.arrival-alert {
+  background: none;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-base);
+  padding: var(--space-8, 8px);
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.arrival-alert .stat-value { font-size: var(--font-size-base, 14px); }
+.arrival-alert:not(.active) .stat-value { color: var(--color-text-secondary); }
+.arrival-alert.active { border-style: solid; border-color: var(--color-primary); }
+.arrival-alert.arriving {
+  border-color: #f59e0b;
+  animation: alert-blink 1s ease-in-out infinite;
+}
+.arrival-alert.arriving .stat-value { color: #f59e0b; }
+@keyframes alert-blink { 50% { background: rgba(245, 158, 11, 0.15); } }
+@media (prefers-reduced-motion: reduce) { .arrival-alert.arriving { animation: none; } }

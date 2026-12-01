@@ -5,6 +5,9 @@ import { stopCoords, lineStops } from './stopsData.js';
 import shapesData from './shapesData.js';
 import routeShapes from './routeShapes.js';
 
+// Minutos de antecedência do aviso de chegada
+const ARRIVAL_ALERT_MIN = 2;
+
 export default class BusTracker {
   constructor(options = {}) {
     this.apiConfig = Object.assign({
@@ -60,6 +63,7 @@ export default class BusTracker {
     this.renderBusLines();
     this.bindEvents();
     this.setupStopSearch();
+    this.setupArrivalAlert();
     this.restoreActiveLines();
     this.checkStatus();
     await this.preloadBusPositions();
@@ -656,7 +660,8 @@ export default class BusTracker {
     labelEl.innerHTML = `${pinIcon}${stop.name}`;
     labelEl.title = `${this.pinnedStop ? 'Parada fixada · ' : ''}${stop.name} · ${Math.round(stop.distance)} m`;
 
-    const isStale = Date.now() - this._lastArrivalsFetch > 60000;
+    // Com o aviso de chegada ligado a previsão precisa ser mais fresca
+    const isStale = Date.now() - this._lastArrivalsFetch > (this._alertEnabled ? 20000 : 60000);
     if (forceFetch || stopChanged || isStale || !this._nearestArrivals) {
       this._lastArrivalsFetch = Date.now();
       try {
@@ -688,7 +693,7 @@ export default class BusTracker {
     const valueEl = document.getElementById('nearest-arrival');
     if (!valueEl) return;
     const data = this._nearestArrivals;
-    if (!data) { valueEl.textContent = '—'; return; }
+    if (!data) { valueEl.textContent = '—'; this.updateArrivalAlert(null); return; }
 
     let lines = Array.isArray(data.lines) ? data.lines : [];
     // Mostra apenas as linhas ativas: a resposta já vem filtrada pelo proxy
@@ -702,16 +707,97 @@ export default class BusTracker {
       for (const v of line.veiculos || []) {
         const mins = minutesBetweenTimes(data.hr, v.t);
         if (mins === null) continue;
-        if (!best || mins < best.mins) best = { mins, line: line.c, a: v.a };
+        if (!best || mins < best.mins) best = { mins, line: line.c, a: v.a, p: v.p, t: v.t };
       }
     }
 
-    if (!best) {
-      valueEl.textContent = 'sem previsão';
-    } else if (best.mins <= 0) {
-      valueEl.textContent = `chegando · ${best.line}`;
+    let busText;
+    if (!best) busText = 'sem previsão';
+    else if (best.mins <= 0) busText = `chegando · ${best.line}`;
+    else busText = `${best.mins} min · ${best.line}`;
+
+    // Caminhada até a parada: distância em linha reta × 1,3 (ruas não são
+    // retas), a ~80 m/min. Compara com a previsão do ônibus mais próximo.
+    let walkHtml = '';
+    const stop = this._nearestStop;
+    if (stop && isFinite(stop.distance)) {
+      const meters = Math.round(stop.distance * 1.3 / 10) * 10;
+      const walkMin = Math.max(1, Math.ceil(meters / 80));
+      const distText = meters >= 1000 ? `${(meters / 1000).toFixed(1).replace('.', ',')} km` : `${meters} m`;
+      let verdict = '';
+      if (best) {
+        if (walkMin < best.mins) verdict = '<span class="walk-ok">dá tempo</span>';
+        else if (walkMin === best.mins) verdict = '<span class="walk-run">corre!</span>';
+        else verdict = '<span class="walk-late">não dá tempo</span>';
+      }
+      walkHtml = `<div class="walk-info"><i class="ri-walk-line"></i> ${distText} · ${walkMin} min${verdict ? ' · ' + verdict : ''}</div>`;
+    }
+    valueEl.innerHTML = `<div>${busText}</div>${walkHtml}`;
+
+    this.updateArrivalAlert(best);
+  }
+
+  // ---- Aviso de chegada ----------------------------------------------------
+  // Quando ativado, avisa (notificação + vibração) uma vez por ônibus quando a
+  // previsão para a parada de referência (fixada ou mais próxima) chega a
+  // ARRIVAL_ALERT_MIN minutos. Funciona com o site aberto (inclusive em outra aba).
+  setupArrivalAlert() {
+    const btn = document.getElementById('arrival-alert');
+    if (!btn) return;
+    try { this._alertEnabled = localStorage.getItem('arrivalAlert') === '1'; } catch (e) { this._alertEnabled = false; }
+    this._alertedKeys = new Set();
+    btn.addEventListener('click', async () => {
+      if (!this._alertEnabled && 'Notification' in window && Notification.permission === 'default') {
+        try { await Notification.requestPermission(); } catch (e) {}
+      }
+      this._alertEnabled = !this._alertEnabled;
+      try { localStorage.setItem('arrivalAlert', this._alertEnabled ? '1' : '0'); } catch (e) {}
+      this.showToast('success', this._alertEnabled
+        ? `Aviso ativado: te aviso quando o ônibus estiver a ${ARRIVAL_ALERT_MIN} min <i class="ri-notification-3-fill"></i>`
+        : 'Aviso desativado');
+      if (this._alertEnabled) this.updateNearestStopInfo({ forceFetch: true });
+      else this.updateArrivalAlert(null);
+    });
+    this.updateArrivalAlert(null);
+  }
+
+  updateArrivalAlert(best) {
+    const btn = document.getElementById('arrival-alert');
+    const valueEl = document.getElementById('arrival-alert-value');
+    if (!btn || !valueEl) return;
+    btn.classList.toggle('active', !!this._alertEnabled);
+    btn.classList.remove('arriving');
+    btn.setAttribute('aria-pressed', this._alertEnabled ? 'true' : 'false');
+    if (!this._alertEnabled) { valueEl.textContent = 'Toque para ativar'; return; }
+    if (!this.userLocation || !this._nearestStop) { valueEl.textContent = 'Ative a localização'; return; }
+    if (!best) { valueEl.textContent = `Ativo · ${ARRIVAL_ALERT_MIN} min`; return; }
+
+    if (best.mins <= ARRIVAL_ALERT_MIN) {
+      btn.classList.add('arriving');
+      valueEl.textContent = best.mins <= 0 ? `Chegando! ${best.line}` : `${best.line} a ${best.mins} min!`;
+      const key = `${this._nearestStop.id}|${best.line}|${best.p || best.t}`;
+      if (!this._alertedKeys.has(key)) {
+        this._alertedKeys.add(key);
+        this.fireArrivalAlert(best);
+      }
     } else {
-      valueEl.textContent = `${best.mins} min · ${best.line}`;
+      valueEl.textContent = `Ativo · ${ARRIVAL_ALERT_MIN} min`;
+    }
+  }
+
+  fireArrivalAlert(best) {
+    const stopName = this._nearestStop?.name || 'sua parada';
+    const body = best.mins <= 0
+      ? `${best.line} está chegando em ${stopName}`
+      : `${best.line} chega em ${stopName} em ${best.mins} min`;
+    try { navigator.vibrate?.([200, 100, 200]); } catch (e) {}
+    this.showToast('success', `<i class="ri-bus-fill"></i> ${body}`);
+    if ('Notification' in window && Notification.permission === 'granted') {
+      const opts = { body, icon: '/icons/icon-256.png', tag: `arrival-${best.line}`, renotify: true };
+      // Em PWAs/Android a notificação precisa vir do service worker
+      navigator.serviceWorker?.ready
+        .then((reg) => reg.showNotification('Ônibus chegando', opts))
+        .catch(() => { try { new Notification('Ônibus chegando', opts); } catch (e) {} });
     }
   }
 
