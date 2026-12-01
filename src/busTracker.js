@@ -343,6 +343,13 @@ export default class BusTracker {
   stopLocationTracking() {
     this.locationTracking = false;
     this.updateLocationButtonState(false);
+    // Esquece a última posição: remove o pin, a linha tracejada até a parada e
+    // volta a stat/aviso de chegada para "Ative a localização"
+    this.mapManager.removeMarker('user-location');
+    this.userLocationMarker = null;
+    this.userLocation = null;
+    this.updateNearestStopInfo();
+    this.updateArrivalAlert(null);
   }
 
   updateLocationButtonState(active) {
@@ -364,6 +371,9 @@ export default class BusTracker {
       const position = await new Promise((resolve, reject) => {
         navigator.geolocation.getCurrentPosition(resolve, reject, options);
       });
+
+      // Rastreamento desligado enquanto a leitura estava em andamento: descarta
+      if (!center && !this.locationTracking) return false;
 
       const { latitude, longitude, accuracy } = position.coords;
 
