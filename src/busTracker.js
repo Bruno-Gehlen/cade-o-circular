@@ -70,6 +70,7 @@ export default class BusTracker {
 
     // Save current UI states once, then collapse top-controls, sidebar and bottom-panel while moving
     this.mapManager.on('movestart', () => {
+      document.documentElement.classList.add('map-moving');
       if (!this._savedUIState) {
         const topEl = document.querySelector('.top-controls');
         const sidebarEl = document.getElementById('sidebar');
@@ -88,6 +89,7 @@ export default class BusTracker {
 
     // Restore previously saved UI states after moving the map
     this.mapManager.on('moveend', () => {
+      document.documentElement.classList.remove('map-moving');
       const topEl = document.querySelector('.top-controls');
       const sidebarEl = document.getElementById('sidebar');
       const panelEl = document.getElementById('bottom-panel');

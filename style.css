@@ -1508,8 +1508,12 @@ button:focus-visible {
     outline-offset: 2px;
 }
 
-/* Animation for theme transitions */
-* {
+/* Transição de tema só nos elementos de interface (antes era `*`, o que
+   incluía os nós do mapa e fazia o navegador avaliar transições em tudo).
+   :where() mantém especificidade 0, como o seletor universal antigo. */
+:where(body, .top-controls, .sidebar, .sidebar-content, .bottom-panel, .panel-content,
+       .btn, .bus-line-item, .stat-item, .status, .control-btn, .toast-content,
+       .maplibregl-popup-content, h3, h4, h5, p, span, label) {
     transition: background-color var(--duration-normal) var(--ease-standard),
                 color var(--duration-normal) var(--ease-standard),
                 border-color var(--duration-normal) var(--ease-standard);
@@ -1784,4 +1788,12 @@ button:focus-visible {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
+}
+
+/* Durante o arrasto/zoom do mapa: sem blur atrás da barra superior. O blur
+   obriga o navegador a re-desfocar os pixels do mapa em movimento a cada quadro.
+   A classe .map-moving é posta no <html> pelo BusTracker em movestart/moveend. */
+.map-moving .top-controls {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
