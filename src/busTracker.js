@@ -916,7 +916,6 @@ export default class BusTracker {
         color: getThemeAwareColor(lineConfig.color),
         label: e.lineCode.split('-')[0].slice(-2),
         labelColor: isDark ? '#000' : '#fff',
-        accessible: !!e.bus.a,
       });
     }
     this.mapManager.setBuses(features);
