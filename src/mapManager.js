@@ -92,12 +92,15 @@ class PolylineHandle {
     this.id = id;
     this.sourceId = `poly-src::${id}`;
     this.layerId = `poly-lyr::${id}`;
+    this.arrowLayerId = `poly-arr::${id}`;
     this._latlngs = Array.isArray(latlngs) ? latlngs : [];
     this.options = {
       color: options.color || '#3388ff',
       weight: options.weight != null ? options.weight : 3,
       opacity: options.opacity != null ? options.opacity : 1,
       dashArray: options.dashArray || null,
+      // Setinhas ao longo da rota, no sentido em que os pontos foram dados
+      arrows: !!options.arrows,
     };
   }
 
@@ -148,6 +151,22 @@ class PolylineHandle {
         paint: this._paint(),
       // Rotas sempre ABAIXO das paradas e ônibus (camadas da GPU)
       }, map.getLayer(STOPS_LAYER) ? STOPS_LAYER : undefined);
+      if (this.options.arrows) {
+        map.addLayer({
+          id: this.arrowLayerId,
+          type: 'symbol',
+          source: this.sourceId,
+          layout: {
+            'symbol-placement': 'line',
+            'symbol-spacing': 90,
+            'icon-image': `arrow|${this.options.color}`,
+            'icon-rotation-alignment': 'map',
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
+          },
+          paint: { 'icon-opacity': this.options.opacity },
+        }, map.getLayer(STOPS_LAYER) ? STOPS_LAYER : undefined);
+      }
     } catch (e) {
       console.error('Erro ao adicionar camada de linha:', e);
     }
@@ -163,6 +182,9 @@ class PolylineHandle {
         if (color != null) map.setPaintProperty(this.layerId, 'line-color', color);
         if (weight != null) map.setPaintProperty(this.layerId, 'line-width', weight);
         if (opacity != null) map.setPaintProperty(this.layerId, 'line-opacity', opacity);
+        if (color != null && map.getLayer(this.arrowLayerId)) {
+          map.setLayoutProperty(this.arrowLayerId, 'icon-image', `arrow|${color}`);
+        }
       } catch (e) {}
     }
     return this;
@@ -171,6 +193,7 @@ class PolylineHandle {
   remove() {
     const map = this._manager.map;
     if (!map) return;
+    try { if (map.getLayer(this.arrowLayerId)) map.removeLayer(this.arrowLayerId); } catch (e) {}
     try { if (map.getLayer(this.layerId)) map.removeLayer(this.layerId); } catch (e) {}
     try { if (map.getSource(this.sourceId)) map.removeSource(this.sourceId); } catch (e) {}
   }
@@ -279,22 +302,81 @@ export default class MapManager {
   }
 
   // buses: [{ id, lat, lng, direction, color, label, labelColor }]
+  // Os ônibus DESLIZAM da posição anterior para a nova (e giram pelo menor
+  // ângulo) em vez de pular a cada atualização.
   setBuses(buses) {
+    const now = performance.now();
+    const prev = this._busAnim ? this._currentBusPositions(now) : new Map();
+    this._busAnim = {
+      start: now,
+      duration: 1500,
+      items: buses.map((b) => {
+        const from = prev.get(b.id);
+        // Salto grande (garagem, GPS ruim) ou ônibus novo: aparece direto
+        const far = !from || Math.abs(from.lat - b.lat) + Math.abs(from.lng - b.lng) > 0.01;
+        return {
+          ...b,
+          from: far ? { lat: b.lat, lng: b.lng, rot: b.direction || 0 } : from,
+          props: {
+            id: b.id,
+            drop: `drop|${b.color}|${this._themeFromDom()}`,
+            lbl: `lbl|${b.label}|${b.labelColor}`,
+          },
+        };
+      }),
+    };
+    if (!this._busRaf) this._busRaf = requestAnimationFrame(() => this._stepBuses());
+  }
+
+  _currentBusPositions(now) {
+    const anim = this._busAnim;
+    const t = Math.min(1, (now - anim.start) / anim.duration);
+    const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; // easeInOut
+    const out = new Map();
+    for (const it of anim.items) {
+      const to = it.direction || 0;
+      const dRot = ((to - it.from.rot + 540) % 360) - 180;
+      out.set(it.id, {
+        lat: it.from.lat + (it.lat - it.from.lat) * e,
+        lng: it.from.lng + (it.lng - it.from.lng) * e,
+        rot: (it.from.rot + dRot * e + 360) % 360,
+      });
+    }
+    return out;
+  }
+
+  _stepBuses() {
+    this._busRaf = null;
+    const anim = this._busAnim;
+    if (!anim) return;
+    const now = performance.now();
+    const pos = this._currentBusPositions(now);
     this._busesData = {
       type: 'FeatureCollection',
-      features: buses.map((b) => ({
-        type: 'Feature',
-        geometry: { type: 'Point', coordinates: [b.lng, b.lat] },
-        properties: {
-          id: b.id,
-          rot: b.direction || 0,
-          drop: `drop|${b.color}|${this._themeFromDom()}`,
-          lbl: `lbl|${b.label}|${b.labelColor}`,
-        },
-      })),
+      features: anim.items.map((it) => {
+        const p = pos.get(it.id);
+        return {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
+          properties: { ...it.props, rot: p.rot },
+        };
+      }),
     };
     const src = this.map && this.map.getSource(BUSES_SOURCE);
     if (src) src.setData(this._busesData);
+    // Aba em segundo plano: sem animação (rAF pausa); termina direto
+    if (now - anim.start < anim.duration && !document.hidden) {
+      this._busRaf = requestAnimationFrame(() => this._stepBuses());
+    } else if (now - anim.start < anim.duration) {
+      anim.start = -Infinity;
+      this._stepBuses();
+    }
+  }
+
+  // Posição exibida agora de um ônibus (acompanha a animação), p/ o popup
+  getBusPosition(id) {
+    if (!this._busAnim) return null;
+    return this._currentBusPositions(performance.now()).get(id) || null;
   }
 
   _ensureDataLayers() {
@@ -373,6 +455,18 @@ export default class MapManager {
         ctx.lineWidth = 2;
         ctx.strokeStyle = '#ffffff';
         ctx.stroke(path);
+      };
+    } else if (kind === 'arrow') {
+      // Chevron apontando para +x (sentido da linha com symbol-placement line)
+      w = 12; h = 12;
+      draw = (ctx) => {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.2;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(4, 2.5); ctx.lineTo(8.5, 6); ctx.lineTo(4, 9.5);
+        ctx.stroke();
       };
     } else if (kind === 'lbl') {
       w = 20; h = 14;

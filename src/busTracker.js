@@ -59,6 +59,8 @@ export default class BusTracker {
     this.setupTheme();
     this.renderBusLines();
     this.bindEvents();
+    this.setupStopSearch();
+    this.restoreActiveLines();
     this.checkStatus();
     await this.preloadBusPositions();
     this.hideLoadingOverlay();
@@ -867,6 +869,69 @@ export default class BusTracker {
     this._openBusId = busId;
   }
 
+  // Linhas escolhidas ficam salvas no navegador e voltam ao reabrir o site
+  saveActiveLines() {
+    try { localStorage.setItem('activeLines', JSON.stringify([...this.activeBusLines])); } catch (e) {}
+  }
+
+  restoreActiveLines() {
+    let saved = [];
+    try { saved = JSON.parse(localStorage.getItem('activeLines') || '[]'); } catch (e) {}
+    if (!Array.isArray(saved)) return;
+    for (const code of saved) {
+      const checkbox = document.querySelector(`input[data-line="${code}"]`);
+      if (!checkbox || this.activeBusLines.has(code)) continue;
+      checkbox.checked = true;
+      this.toggleBusLine(code, true);
+    }
+  }
+
+  // Busca de parada pelo nome: lista as que combinam (sem diferenciar
+  // acentos/maiúsculas) e, ao escolher, centraliza o mapa e abre o popup.
+  setupStopSearch() {
+    const input = document.getElementById('stop-search');
+    const list = document.getElementById('stop-search-results');
+    if (!input || !list) return;
+    const norm = (t) => (t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+    const linesOf = (stopId) => Object.keys(lineStops).filter((c) => (lineStops[c] || []).includes(stopId));
+    const index = Object.entries(stopCoords)
+      .filter(([id, st]) => st && isFinite(st.lat) && isFinite(st.lon) && linesOf(id).length > 0)
+      .map(([id, st]) => ({ id, name: st.name || id, key: norm(st.name), lines: linesOf(id) }));
+    const escapeHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    const render = () => {
+      const q = norm(input.value);
+      if (q.length < 2) { list.innerHTML = ''; list.hidden = true; return; }
+      const hits = index.filter((it) => it.key.includes(q)).slice(0, 8);
+      list.hidden = false;
+      list.innerHTML = hits.length === 0
+        ? '<li class="stop-search-empty">Nenhuma parada encontrada</li>'
+        : hits.map((it) => `<li><button type="button" class="stop-search-item" data-stop-id="${it.id}">
+            <span class="stop-search-name">${escapeHtml(it.name)}</span>
+            <span class="stop-search-lines">${it.lines.join(' · ')}</span>
+          </button></li>`).join('');
+    };
+    input.addEventListener('input', render);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') list.querySelector('.stop-search-item')?.click();
+      if (e.key === 'Escape') { input.value = ''; render(); }
+    });
+    list.addEventListener('click', (e) => {
+      const btn = e.target.closest('.stop-search-item');
+      if (!btn) return;
+      const stopId = btn.dataset.stopId;
+      const stop = stopCoords[stopId];
+      if (!stop) return;
+      const it = index.find((x) => x.id === stopId);
+      const lineCode = it.lines.find((c) => this.activeBusLines.has(c)) || it.lines[0];
+      input.value = '';
+      render();
+      input.blur();
+      this.mapManager.setView([stop.lat, stop.lon], 17);
+      this.openStopPopup(stopId, lineCode);
+    });
+  }
+
   toggleBusLine(lineCode, isActive) {
     if (isActive) {
       this.activeBusLines.add(lineCode);
@@ -885,7 +950,7 @@ export default class BusTracker {
           if (!latlngs || latlngs.length === 0) return;
           const lineConfig = this.busLines.find(l => l.code === lineCode) || { color: '#3388ff' };
           const polyId = `${lineCode}-shape-${sid}-${idx}`;
-          this.mapManager.addPolyline(polyId, latlngs, { className: 'map-polyline', color: getThemeAwareColor(lineConfig.color || '#3388ff'), weight: 4, opacity: 0.8 });
+          this.mapManager.addPolyline(polyId, latlngs, { className: 'map-polyline', color: getThemeAwareColor(lineConfig.color || '#3388ff'), weight: 4, opacity: 0.8, arrows: true });
         });
       } catch (e) {
         console.error('Erro ao desenhar shapes para linha', lineCode, e);
@@ -900,6 +965,7 @@ export default class BusTracker {
       this.renderStops();
       this.mapManager.removePolylinesByPrefix(`${lineCode}-shape-`);
     }
+    this.saveActiveLines();
     this.updateStats();
     // A troca de linhas ativas muda o conjunto de paradas candidatas e o
     // filtro da previsão — recalcula sem forçar fetch (respeita o rate limit)
