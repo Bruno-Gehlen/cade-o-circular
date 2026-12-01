@@ -18,33 +18,14 @@ Sistema web para monitoramento em tempo real das **principais linhas de ônibus*
 - 🔄 **Auto-atualização** - Dados sempre atuais sem necessidade de refresh
 - 📊 **Estatísticas** - Linhas ativas e número de ônibus no mapa
 
-## 📈 Próximas Melhorias
-
-- [ ] **Previsão de chegada** nos pontos
-- [x] **Rotas no mapa** (trajetos das linhas)
-- [ ] **Notificações push** quando ônibus se aproxima
-- [ ] **Histórico** de posições
-
-## 📝 Tecnologias Utilizadas
-
-| Tecnologia | Versão | Uso |
-|------------|--------|-----|
-| **Node.js** | 18+ | Runtime JavaScript |
-| **Express.js** | ^4.18 | Servidor web minimalista |
-| **MapLibre GL JS** | ^5.24 | Mapa vetorial interativo |
-| **MapTiler / OpenMapTiles** | — | Tiles vetoriais (provedor) |
-| **SPTrans API** | v2.1 | Dados em tempo real |
-| **Vanilla JS** | ES6+ | Frontend sem frameworks |
-
-
 ## 📊 Status do Projeto
 
 ```
 📍 Localização: São Paulo, SP, Brasil
-🚌 Linhas Ativas: 6 principais da USP
+🚌 Linhas Ativas: Qualquer uma que passe pela USP
 📡 API: SPTrans Olho Vivo v2.1  
 ⚡ Performance: ~64KB total
-🔄 Atualizações: Tempo real (10s)
+🔄 Atualizações: Tempo real (20s)
 🎯 Foco: Cidade Universitária USP
 ```
 
