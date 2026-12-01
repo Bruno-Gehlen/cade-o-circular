@@ -1,38 +1,6 @@
 // UI helper functions for rendering HTML snippets used by BusTracker
 import { getThemeAwareColor, minutesBetweenTimes } from './utils.js';
 
-export function markerIconHtml(lineConfig, lineCode, direction = 0) {
-  const shortCode = lineCode.split('-')[0].slice(-2);
-  // No tema escuro usa a versão vibrante da cor da linha
-  const lineColor = getThemeAwareColor(lineConfig.color);
-
-  // Texto preto no tema escuro (sobre a cor vibrante clara do marcador).
-  // A borda é sempre branca: no mapa escuro ela destaca o marcador e no
-  // claro mantém a aparência original.
-  const isDark = typeof document !== 'undefined' && document.body?.getAttribute('data-color-scheme') === 'dark';
-  const textColor = isDark ? '#000' : '#fff';
-  const strokeColor = '#fff';
-
-  // A rotação é aplicada pela variável CSS --rotation (lida por .bus-rotator e,
-  // com o sinal invertido, por .bus-label). O valor inicial vai embutido aqui
-  // para o primeiro paint sair correto; depois o BusTracker atualiza só essa
-  // variável no nó existente, sem regenerar o SVG. A sombra passou a ser um
-  // filtro CSS estático em .bus-marker-svg (ver style.css).
-  return `
-    <div class="bus-marker-svg" style="position: relative; --rotation: ${direction}deg;">
-      <div class="bus-rotator">
-        <svg width="27" height="32" viewBox="0 0 65 65" xmlns="http://www.w3.org/2000/svg">
-          <path d="M31.993 2C20.563 17.624 14 32.007 14 43.827C14 53.859 22.064 62 32.001 62C41.946 62 50 53.859 50 43.827C50 32.007 43.245 17.383 31.993 2z"
-                fill="${lineColor}"
-                stroke="${strokeColor}"
-                stroke-width="2"/>
-        </svg>
-        <p class="bus-label" style="color: ${textColor};">${shortCode}</p>
-      </div>
-    </div>
-  `;
-}
-
 export function busPopupHtml(lineConfig, lineCode, bus, sentidoInfo = '') {
   // Mapeamento de sentidos por linha
   const sentidoMapping = {
@@ -181,9 +149,3 @@ export function stopArrivalsHtml(payload, servingCodes, busLines = []) {
   return `<div class="stop-arrivals-list">${blocks.join('')}</div>`;
 }
 
-export function stopMarkerHtml(stop, lineColor) {
-  // small dot; a cor já vem adaptada ao tema pelo caller
-  const color = lineColor || '#333';
-  const name = (stop && stop.name) ? stop.name : '';
-  return `<div class="stop-marker-outer"><div class="stop-marker-inner" style="background:${color};border:2px solid #fff;border-radius:50%;width:10px;height:10px;box-shadow:0 0 2px rgba(0,0,0,0.4)"></div></div><div class="stop-marker-popup">${name}</div>`;
-}

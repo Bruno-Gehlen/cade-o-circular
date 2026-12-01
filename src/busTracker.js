@@ -1,5 +1,5 @@
 import { isValidCoordinate, calculateOptimalZoom, formatTimeLocale, calculateBusDirection, getThemeAwareColor, buildShapeSegments, directionFromShapeSegments, distanceMeters, minutesBetweenTimes } from './utils.js';
-import { markerIconHtml, busPopupHtml, renderBusLineItemHtml, userLocationMarkerHtml, userLocationPopupHtml, stopMarkerHtml, stopPopupHtml, stopArrivalsHtml } from './uiHelpers.js';
+import { busPopupHtml, renderBusLineItemHtml, userLocationMarkerHtml, userLocationPopupHtml, stopPopupHtml, stopArrivalsHtml } from './uiHelpers.js';
 import MapManager from './mapManager.js';
 import { stopCoords, lineStops } from './stopsData.js';
 import shapesData from './shapesData.js';
@@ -38,6 +38,10 @@ export default class BusTracker {
     this._openStopPopup = null;
     this._openStopId = null;
     this._openStopLineCode = '';
+    // Ônibus exibidos: busId -> { lineCode, bus, lat, lng, direction }
+    this._buses = new Map();
+    this._openBusPopup = null;
+    this._openBusId = null;
     this.init();
   }
 
@@ -120,7 +124,15 @@ export default class BusTracker {
       this._populateStopArrivals(stopId);
     });
 
+    // Cliques nas camadas da GPU (paradas/ônibus) abrem os popups
+    this.mapManager.on('stopclick', ({ stopId, lineCode }) => this.openStopPopup(stopId, lineCode));
+    this.mapManager.on('busclick', ({ id }) => this.openBusPopup(id));
+
     this.mapManager.on('popupclose', (e) => {
+      if (e.popup === this._openBusPopup) {
+        this._openBusPopup = null;
+        this._openBusId = null;
+      }
       if (e.popup !== this._openStopPopup) return;
       this._openStopPopup = null;
       this._openStopId = null;
@@ -505,16 +517,9 @@ export default class BusTracker {
   }
 
   // Atualiza o conteúdo dos popups das paradas para refletir o estado de fixação
+  // Só existe o popup de parada aberto (as paradas não têm popups próprios):
+  // reconstrói-o para refletir o estado de fixação.
   refreshStopPopups() {
-    for (const [markerId, marker] of this.mapManager.markers) {
-      if (!markerId.includes('-stop-')) continue;
-      const [lineCode, stopId] = markerId.split('-stop-');
-      const stop = stopCoords[stopId];
-      if (!stop) continue;
-      marker.setPopupContent(stopPopupHtml(stop, stopId, this.pinnedStop?.id === stopId, lineCode));
-    }
-    // setPopupContent acima repõe o placeholder "Carregando" no popup aberto;
-    // recarrega a previsão para não deixá-lo preso em estado de carregamento.
     if (this._openStopId) this._populateStopArrivals(this._openStopId);
   }
 
@@ -747,134 +752,117 @@ export default class BusTracker {
   }
 
   updateBusMarkers(lineCode, buses) {
-  const lineConfig = this.busLines.find(line => line.code === lineCode);
-  if (!lineConfig) return;
-
-  const prefix = `${lineCode}-bus-`;
-  const seen = new Set();
-
-  buses.forEach(bus => {
-    const busId = `${lineCode}-${bus.p}`;
-    const markerId = `${prefix}${bus.p}`;
-    seen.add(markerId);
-
-    // 1) Bearing pelo movimento (também atualiza o histórico de posições)
-    const movementBearing = calculateBusDirection(this.busPositions, busId, bus.py, bus.px);
-
-    // 2) Tenta alinhar ao shape: usa a tangente do segmento mais próximo,
-    //    desambiguando o sentido pelo bearing do movimento. Se o ônibus
-    //    estiver longe de qualquer shape (garagem/desvio), usa o movimento.
-    const shapeBearing = directionFromShapeSegments(
-      this.getShapeSegments(lineCode), bus.py, bus.px, movementBearing
-    );
-    const direction = shapeBearing !== null ? shapeBearing : movementBearing;
-
-    // Guarda a direção final exibida: com o ônibus parado, ela vira a
-    // referência da próxima atualização (evita giros espúrios de 180°)
-    const stored = this.busPositions.get(busId);
-    if (stored) stored.direction = direction;
-
-    const sentidoInfo = bus.sl ? ` (Sentido ${bus.sl})` : '';
-    const isDark = document.body?.getAttribute('data-color-scheme') === 'dark';
-    const roundedDir = Math.round(direction);
-
-    const existing = this.mapManager.markers.get(markerId);
-    if (existing) {
-      // A posição é atualizada todo tick, mas o ícone (nó DOM/SVG) só é
-      // reconstruído quando o tema muda (recolore). Uma mudança de direção
-      // apenas gira o nó existente via a variável CSS --rotation, sem recriar
-      // o DOM — evita flicker, mantém o popup aberto e corta o custo por tick.
-      existing.setLatLng([bus.py, bus.px]);
-      const themeChanged = existing._busRenderedDark !== isDark;
-      const dirChanged = existing._busRenderedDir !== roundedDir;
-      if (themeChanged) {
-        const iconHtml = `<div class="bus-marker">${markerIconHtml(lineConfig, lineCode, direction)}</div>`;
-        existing.setIcon(this.mapManager.createDivIcon({ html: iconHtml, iconSize: [24, 24] }));
-        this._applyMarkerRotation(existing, direction);
-      } else if (dirChanged) {
-        this._applyMarkerRotation(existing, direction);
-      }
-      existing._busRenderedDir = roundedDir;
-      existing._busRenderedDark = isDark;
-      if (existing.getPopup()) {
-        existing.setPopupContent(busPopupHtml(lineConfig, lineCode, bus, sentidoInfo));
-      }
-    } else {
-      const iconHtml = `<div class="bus-marker">${markerIconHtml(lineConfig, lineCode, direction)}</div>`;
-      const popupHtml = busPopupHtml(lineConfig, lineCode, bus, sentidoInfo);
-      const marker = this.mapManager.addMarker(markerId, bus.py, bus.px, {
-        iconHtml,
-        iconSize: [24, 24],
-        popupHtml
-      });
-      this._applyMarkerRotation(marker, direction);
-      if (marker) {
-        marker._busRenderedDir = roundedDir;
-        marker._busRenderedDark = isDark;
-      }
-    }
-  });
-
-  // Remove markers de ônibus que não aparecem mais na resposta
-  for (const key of Array.from(this.mapManager.markers.keys())) {
-    if (key.startsWith(prefix) && !seen.has(key)) {
-      this.mapManager.removeMarker(key);
-    }
-  }
-
-  const totalBuses = document.getElementById('total-buses');
-  if (totalBuses) {
-    let busCount = 0;
-    if (this.mapManager?.markers) {
-      for (const [markerId] of this.mapManager.markers) {
-        if (markerId.includes('-bus-')) {
-          busCount++;
-        }
-      }
-    }
-    totalBuses.textContent = busCount;
-  }
-  }
-
-  // Gira o marcador de ônibus escrevendo a variável CSS --rotation no nó já
-  // existente, sem reconstruir o ícone. A gota (.bus-rotator) e o texto
-  // (.bus-label) leem essa variável — o texto com o giro contrário para ficar
-  // sempre na horizontal.
-  _applyMarkerRotation(marker, direction) {
-    if (!marker || typeof marker.getElement !== 'function') return;
-    const el = marker.getElement();
-    if (!el) return;
-    const svg = el.querySelector('.bus-marker-svg');
-    if (svg) svg.style.setProperty('--rotation', `${direction}deg`);
-  }
-
-  addStopMarkers(lineCode) {
     const lineConfig = this.busLines.find(line => line.code === lineCode);
     if (!lineConfig) return;
-    const stopsForLine = lineStops[lineCode] || [];
 
-    const stopColor = getThemeAwareColor(lineConfig.color);
+    const seen = new Set();
+    buses.forEach(bus => {
+      const busId = `${lineCode}-${bus.p}`;
+      seen.add(busId);
 
-    stopsForLine.forEach(stopId => {
-      const stop = stopCoords[stopId];
-      if (!stop || !isFinite(stop.lat) || !isFinite(stop.lon)) return;
-      const markerId = `${lineCode}-stop-${stopId}`;
-      this.mapManager.addMarker(markerId, stop.lat, stop.lon, {
-        iconHtml: stopMarkerHtml(stop, stopColor),
-        iconSize: [14, 14],
-        iconAnchor: [7, 7],
-        popupHtml: stopPopupHtml(stop, stopId, this.pinnedStop?.id === stopId, lineCode),
-        pane: 'stopPane'
-      });
+      // 1) Bearing pelo movimento (também atualiza o histórico de posições)
+      const movementBearing = calculateBusDirection(this.busPositions, busId, bus.py, bus.px);
+
+      // 2) Tenta alinhar ao shape: usa a tangente do segmento mais próximo,
+      //    desambiguando o sentido pelo bearing do movimento. Se o ônibus
+      //    estiver longe de qualquer shape (garagem/desvio), usa o movimento.
+      const shapeBearing = directionFromShapeSegments(
+        this.getShapeSegments(lineCode), bus.py, bus.px, movementBearing
+      );
+      const direction = shapeBearing !== null ? shapeBearing : movementBearing;
+
+      // Guarda a direção final exibida: com o ônibus parado, ela vira a
+      // referência da próxima atualização (evita giros espúrios de 180°)
+      const stored = this.busPositions.get(busId);
+      if (stored) stored.direction = direction;
+
+      this._buses.set(busId, { lineCode, bus, lat: bus.py, lng: bus.px, direction });
     });
+
+    // Remove ônibus desta linha que não aparecem mais na resposta
+    for (const [busId, entry] of Array.from(this._buses)) {
+      if (entry.lineCode === lineCode && !seen.has(busId)) this._buses.delete(busId);
+    }
+
+    this._renderBuses();
+  }
+
+  // Envia todos os ônibus para a camada da GPU (gota girada + rótulo) e mantém
+  // o popup de ônibus aberto acompanhando o veículo.
+  _renderBuses() {
+    const isDark = document.body?.getAttribute('data-color-scheme') === 'dark';
+    const features = [];
+    for (const [busId, e] of this._buses) {
+      const lineConfig = this.busLines.find(l => l.code === e.lineCode);
+      if (!lineConfig) continue;
+      features.push({
+        id: busId,
+        lat: e.lat,
+        lng: e.lng,
+        direction: e.direction,
+        color: getThemeAwareColor(lineConfig.color),
+        label: e.lineCode.split('-')[0].slice(-2),
+        labelColor: isDark ? '#000' : '#fff',
+      });
+    }
+    this.mapManager.setBuses(features);
+
+    if (this._openBusPopup && this._openBusId) {
+      const e = this._buses.get(this._openBusId);
+      if (e) {
+        const lineConfig = this.busLines.find(l => l.code === e.lineCode);
+        const sentidoInfo = e.bus.sl ? ` (Sentido ${e.bus.sl})` : '';
+        this._openBusPopup.setLngLat([e.lng, e.lat]);
+        this._openBusPopup.setContent(busPopupHtml(lineConfig, e.lineCode, e.bus, sentidoInfo));
+      }
+    }
+
+    const totalBuses = document.getElementById('total-buses');
+    if (totalBuses) totalBuses.textContent = this._buses.size;
+  }
+
+  // Paradas de todas as linhas ativas numa única camada da GPU. Paradas
+  // compartilhadas por várias linhas aparecem uma vez só (cor da primeira
+  // linha ativa que a atende).
+  renderStops() {
+    const stops = [];
+    const seen = new Set();
+    for (const lineCode of this.activeBusLines) {
+      const lineConfig = this.busLines.find(line => line.code === lineCode);
+      if (!lineConfig) continue;
+      const color = getThemeAwareColor(lineConfig.color);
+      for (const stopId of lineStops[lineCode] || []) {
+        if (seen.has(stopId)) continue;
+        const stop = stopCoords[stopId];
+        if (!stop || !isFinite(stop.lat) || !isFinite(stop.lon)) continue;
+        seen.add(stopId);
+        stops.push({ stopId, lat: stop.lat, lng: stop.lon, color, lineCode });
+      }
+    }
+    this.mapManager.setStops(stops);
+  }
+
+  openStopPopup(stopId, lineCode) {
+    const stop = stopCoords[stopId];
+    if (!stop) return;
+    this.mapManager.openPopup(stop.lat, stop.lon, stopPopupHtml(stop, stopId, this.pinnedStop?.id === stopId, lineCode));
+  }
+
+  openBusPopup(busId) {
+    const e = this._buses.get(busId);
+    if (!e) return;
+    const lineConfig = this.busLines.find(l => l.code === e.lineCode);
+    const sentidoInfo = e.bus.sl ? ` (Sentido ${e.bus.sl})` : '';
+    const popup = this.mapManager.openPopup(e.lat, e.lng, busPopupHtml(lineConfig, e.lineCode, e.bus, sentidoInfo));
+    this._openBusPopup = popup;
+    this._openBusId = busId;
   }
 
   toggleBusLine(lineCode, isActive) {
     if (isActive) {
       this.activeBusLines.add(lineCode);
       this.fetchBusPositions(lineCode);
-      // add stops for this line
-      try { this.addStopMarkers(lineCode); } catch (e) { console.error('Erro ao adicionar paradas:', e); }
+      this.renderStops();
 
       try {
         const matchingShapeIds = routeShapes[lineCode] || [];
@@ -896,8 +884,11 @@ export default class BusTracker {
 
     } else {
       this.activeBusLines.delete(lineCode);
-      // remove markers and polylines for this line via mapManager
-      this.mapManager.removeMarkersByPrefix(`${lineCode}-`);
+      for (const [busId, e] of Array.from(this._buses)) {
+        if (e.lineCode === lineCode) this._buses.delete(busId);
+      }
+      this._renderBuses();
+      this.renderStops();
       this.mapManager.removePolylinesByPrefix(`${lineCode}-shape-`);
     }
     this.updateStats();
@@ -942,16 +933,7 @@ export default class BusTracker {
   if (lastUpdate) lastUpdate.textContent = `Atualizado às ${formatTimeLocale()}`;
   
   if (totalBuses) {
-    let busCount = 0;
-    if (this.mapManager?.markers) {
-      // Filtrar markers que contêm '-bus-' no ID
-      for (const [markerId] of this.mapManager.markers) {
-        if (markerId.includes('-bus-')) {
-          busCount++;
-        }
-      }
-    }
-    totalBuses.textContent = busCount;
+    totalBuses.textContent = this._buses.size;
     }
   }
 
@@ -967,23 +949,15 @@ export default class BusTracker {
       }
     }
 
-    // Marcadores de paradas das linhas ativas
-    for (const lineCode of this.activeBusLines) {
-      this.mapManager.removeMarkersByPrefix(`${lineCode}-stop-`);
-      try { this.addStopMarkers(lineCode); } catch (e) { console.error('Erro ao recolorir paradas:', e); }
-    }
+    // Paradas e ônibus (camadas da GPU) com as cores do novo tema
+    this.renderStops();
+    this._renderBuses();
 
     // Indicadores de cor na sidebar (preserva o estado dos checkboxes)
     this.renderBusLines();
     document.querySelectorAll('input[data-line]').forEach(checkbox => {
       checkbox.checked = this.activeBusLines.has(checkbox.dataset.line);
     });
-
-    // Marcadores de ônibus: força um refresh (o proxy responde do cache,
-    // então não gera chamada upstream adicional)
-    if (this.activeBusLines.size > 0) {
-      this.refreshActiveLines();
-    }
 
     // Linha tracejada usuário → parada também acompanha o tema
     this.updateNearestStopLine();

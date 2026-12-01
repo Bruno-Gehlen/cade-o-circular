@@ -19,6 +19,12 @@ import { MAP_STYLES, DARK_COLOR_TWEAKS, colorTweaksForLayers } from './mapConfig
 //  - O tema claro/escuro troca o ESTILO do mapa (dois estilos vetoriais), em vez
 //    de inverter os tiles por filtro CSS.
 
+const STOPS_SOURCE = 'stops-src';
+const STOPS_LAYER = 'stops-circle';
+const BUSES_SOURCE = 'buses-src';
+const BUS_DROP_LAYER = 'buses-drop';
+const BUS_LABEL_LAYER = 'buses-label';
+
 // Converte o dashArray do Leaflet ("6 8", em px) para o formato do MapLibre
 // (múltiplos da largura da linha). Ex.: "6 8" com weight 3 → [2, 2.67].
 function parseDashArray(dashArray, weight = 1) {
@@ -140,7 +146,8 @@ class PolylineHandle {
         source: this.sourceId,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: this._paint(),
-      });
+      // Rotas sempre ABAIXO das paradas e ônibus (camadas da GPU)
+      }, map.getLayer(STOPS_LAYER) ? STOPS_LAYER : undefined);
     } catch (e) {
       console.error('Erro ao adicionar camada de linha:', e);
     }
@@ -226,7 +233,182 @@ export default class MapManager {
     // assim o BusTracker não precisa saber nada sobre o provedor de tiles.
     this._observeTheme();
 
+    // Ícones dos ônibus (gota colorida e rótulo) são gerados sob demanda
+    // quando uma camada pede uma imagem que o estilo não tem — inclusive após
+    // cada troca de estilo, que apaga as imagens adicionadas.
+    this.map.on('styleimagemissing', (e) => this._generateImage(e.id));
+
+    // Cliques nas camadas da GPU viram eventos para o BusTracker. Ônibus têm
+    // prioridade sobre paradas quando os dois estão sob o dedo.
+    this.map.on('click', BUS_DROP_LAYER, (e) => {
+      const f = e.features && e.features[0];
+      if (f) this._emit('busclick', { id: f.properties.id });
+    });
+    this.map.on('click', STOPS_LAYER, (e) => {
+      const f = e.features && e.features[0];
+      if (!f) return;
+      if (this.map.getLayer(BUS_DROP_LAYER) &&
+          this.map.queryRenderedFeatures(e.point, { layers: [BUS_DROP_LAYER] }).length) return;
+      this._emit('stopclick', { stopId: f.properties.stopId, lineCode: f.properties.lineCode });
+    });
+    for (const layer of [STOPS_LAYER, BUS_DROP_LAYER]) {
+      this.map.on('mouseenter', layer, () => { this.map.getCanvas().style.cursor = 'pointer'; });
+      this.map.on('mouseleave', layer, () => { this.map.getCanvas().style.cursor = ''; });
+    }
+
     return this.map;
+  }
+
+  // ---- Paradas e ônibus como camadas da GPU --------------------------------
+  // Antes cada parada/ônibus era um nó DOM que o MapLibre reposicionava a cada
+  // quadro do arrasto (centenas de paradas com todas as linhas ligadas). Agora
+  // são duas fontes GeoJSON desenhadas pela GPU, como as rotas.
+
+  // stops: [{ stopId, lat, lng, color, lineCode }]
+  setStops(stops) {
+    this._stopsData = {
+      type: 'FeatureCollection',
+      features: stops.map((st) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [st.lng, st.lat] },
+        properties: { stopId: st.stopId, color: st.color, lineCode: st.lineCode },
+      })),
+    };
+    const src = this.map && this.map.getSource(STOPS_SOURCE);
+    if (src) src.setData(this._stopsData);
+  }
+
+  // buses: [{ id, lat, lng, direction, color, label, labelColor }]
+  setBuses(buses) {
+    this._busesData = {
+      type: 'FeatureCollection',
+      features: buses.map((b) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [b.lng, b.lat] },
+        properties: {
+          id: b.id,
+          rot: b.direction || 0,
+          drop: `drop|${b.color}|${this._themeFromDom()}`,
+          lbl: `lbl|${b.label}|${b.labelColor}`,
+        },
+      })),
+    };
+    const src = this.map && this.map.getSource(BUSES_SOURCE);
+    if (src) src.setData(this._busesData);
+  }
+
+  _ensureDataLayers() {
+    const map = this.map;
+    const empty = { type: 'FeatureCollection', features: [] };
+    if (!map.getSource(STOPS_SOURCE)) {
+      map.addSource(STOPS_SOURCE, { type: 'geojson', data: this._stopsData || empty });
+    }
+    if (!map.getLayer(STOPS_LAYER)) {
+      map.addLayer({
+        id: STOPS_LAYER,
+        type: 'circle',
+        source: STOPS_SOURCE,
+        paint: {
+          'circle-radius': 4,
+          'circle-color': ['get', 'color'],
+          'circle-stroke-width': 2,
+          'circle-stroke-color': '#ffffff',
+        },
+      });
+    }
+    if (!map.getSource(BUSES_SOURCE)) {
+      map.addSource(BUSES_SOURCE, { type: 'geojson', data: this._busesData || empty });
+    }
+    const symbolBase = {
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
+    };
+    if (!map.getLayer(BUS_DROP_LAYER)) {
+      map.addLayer({
+        id: BUS_DROP_LAYER,
+        type: 'symbol',
+        source: BUSES_SOURCE,
+        layout: {
+          ...symbolBase,
+          'icon-image': ['get', 'drop'],
+          // A gota aponta para o Norte em 0°; gira com o rumo do ônibus.
+          'icon-rotate': ['get', 'rot'],
+          'icon-rotation-alignment': 'map',
+        },
+      });
+    }
+    if (!map.getLayer(BUS_LABEL_LAYER)) {
+      map.addLayer({
+        id: BUS_LABEL_LAYER,
+        type: 'symbol',
+        source: BUSES_SOURCE,
+        // Rótulo sempre na horizontal, por cima da gota
+        layout: { ...symbolBase, 'icon-image': ['get', 'lbl'], 'icon-rotation-alignment': 'viewport' },
+      });
+    }
+  }
+
+  // Desenha num canvas a imagem pedida pelo estilo. ids:
+  //   drop|<cor>|<tema>  → gota com borda branca e sombra
+  //   lbl|<texto>|<cor>  → código da linha
+  _generateImage(id) {
+    if (!this.map || this.map.hasImage(id)) return;
+    const [kind, a, b] = String(id).split('|');
+    const ratio = 2;
+    let w, h, draw;
+    if (kind === 'drop') {
+      w = 36; h = 36;
+      draw = (ctx) => {
+        // mesmo caminho do SVG antigo (viewBox 65), reduzido para ~27px
+        const k = 27 / 65;
+        ctx.translate((w - 65 * k) / 2, (h - 65 * k) / 2);
+        ctx.scale(k, k);
+        const path = new Path2D('M31.993 2C20.563 17.624 14 32.007 14 43.827C14 53.859 22.064 62 32.001 62C41.946 62 50 53.859 50 43.827C50 32.007 43.245 17.383 31.993 2z');
+        ctx.shadowColor = b === 'dark' ? 'rgba(0,0,0,0.6)' : 'rgba(0,0,0,0.3)';
+        ctx.shadowBlur = 1.5 * ratio;
+        ctx.shadowOffsetY = 2 * ratio;
+        ctx.fillStyle = a;
+        ctx.fill(path);
+        ctx.shadowColor = 'transparent';
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke(path);
+      };
+    } else if (kind === 'lbl') {
+      w = 20; h = 14;
+      draw = (ctx) => {
+        ctx.font = '600 10px Inter, -apple-system, sans-serif';
+        ctx.fillStyle = b;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(a, w / 2, h / 2 + 1);
+      };
+    } else {
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = w * ratio;
+    canvas.height = h * ratio;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(ratio, ratio);
+    draw(ctx);
+    try {
+      this.map.addImage(id, ctx.getImageData(0, 0, canvas.width, canvas.height), { pixelRatio: ratio });
+    } catch (e) {}
+  }
+
+  // Abre um popup avulso (paradas/ônibus agora não são nós DOM com popup
+  // próprio). Dispara os mesmos popupopen/popupclose de antes.
+  openPopup(lat, lng, html) {
+    if (!this.map) return null;
+    const popup = new maplibregl.Popup({ offset: 14, closeButton: true, closeOnClick: true, maxWidth: '260px' })
+      .setLngLat([lng, lat])
+      .setHTML(html);
+    popup.setContent = (h) => popup.setHTML(h);
+    popup.on('open', () => this._onPopupOpen(popup));
+    popup.on('close', () => this._onPopupClose(popup));
+    popup.addTo(this.map);
+    return popup;
   }
 
   _themeFromDom() {
@@ -262,6 +444,7 @@ export default class MapManager {
   _onStyleReady() {
     this._styleReady = true;
     this._applyColorTweaks();
+    try { this._ensureDataLayers(); } catch (e) { console.error('Erro ao criar camadas de paradas/ônibus:', e); }
     this._readdPolylines();
   }
 
@@ -285,7 +468,7 @@ export default class MapManager {
 
   on(eventName, cb) {
     if (!this.map) return;
-    if (eventName === 'popupopen' || eventName === 'popupclose') {
+    if (['popupopen', 'popupclose', 'stopclick', 'busclick'].includes(eventName)) {
       if (!this._listeners.has(eventName)) this._listeners.set(eventName, new Set());
       this._listeners.get(eventName).add(cb);
       return;
